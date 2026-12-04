@@ -15,7 +15,8 @@ from api.plataforma import MAX, PAGE, PER_PAGE, Q, _all, _digits, _one, _page, _
 
 elos = APIRouter(prefix="/v1/elos", tags=["Elos (pesquisadores)"])
 ELOS_NOTE = ("Pesquisadores e coautorias do OpenAlex (CC0), cruzados com o PNIPE pelo Fomenta. Quem pediu remoção "
-             "não aparece. Para pedir remoção, use a página do Elos no fomentabr.org.")
+             "não aparece. Para pedir remoção, use a página do Elos no fomentabr.org. Origem `instituicao`: "
+             "pesquisador com vínculo estável com a instituição, sem coautorias carregadas.")
 PAPEIS = {
     "responsavel": "responsável cadastrado no PNIPE, casado com o perfil do OpenAlex",
     "equipe": "equipe provável: da mesma instituição, 3+ publicações com o responsável desde 2019 e ativo desde "
@@ -55,8 +56,10 @@ def researchers(
     laboratorio: int | None = Query(None, description="id do laboratório"),
     papel: str | None = PAPEL,
     estavel: bool | None = ESTAVEL,
-    origem: str | None = Query(None, pattern="^(responsavel|equipe|coautor|outro)$",
-                               description="como a pessoa entrou na base"),
+    origem: str | None = Query(None, pattern="^(responsavel|equipe|coautor|instituicao|outro)$",
+                               description="como a pessoa entrou na base; `instituicao`: vínculo estável com uma "
+                                           "instituição do PNIPE no OpenAlex (5+ anos afiliada desde 2019, ativa "
+                                           "desde 2024), sem ligação direta a um laboratório"),
     tema: str | None = Query(None, max_length=40, description="id do tema (ver /v1/elos/temas)"),
     q: str | None = Q, page: int = PAGE, per_page: int = PER_PAGE,
 ) -> dict:
