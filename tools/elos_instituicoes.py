@@ -16,14 +16,16 @@ mais cara, de 5+ publicações com a instituição contadas obra por obra.
 
 Três etapas:
 
-    # 1) baixa do OpenAlex (sem chave; cache em .data/elos_inst/, retoma de onde parou)
+    # 1) baixa do OpenAlex (cache em .data/elos_inst/, retoma de onde parou). Sem chave a cota é de
+    #    ~1.000 consultas por dia; com OPENALEX_API_KEY (conta grátis em openalex.org) é maior
     python tools/elos_instituicoes.py coletar
 
     # 2) pedidos de remoção do Elos (só leitura no Supabase do FomentaBR)
     DATABASE_URL=postgresql://... python tools/elos_instituicoes.py optout
 
     # 3) junta ao retrato: novas pessoas com origem `instituicao`, temas, e o CNPJ de quem já
-    #    estava na base sem instituição. Não roda sem a lista de remoção.
+    #    estava na base sem instituição. Não roda sem a lista de remoção, a não ser com
+    #    --sem-optout (aí quem pediu para sair do Elos pode voltar; fica anotado no snapshot.json).
     python tools/elos_instituicoes.py exportar
 
 Não traz coautorias nem publicações das pessoas novas (o OpenAlex daria, mas multiplica o
@@ -35,6 +37,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -89,10 +92,17 @@ def _get(path: str, **params: Any) -> dict[str, Any]:
     url = API + path + "?" + urllib.parse.urlencode(params)
     for tentativa in range(6):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "fomenta-api (elos_instituicoes)"})
+            headers = {"User-Agent": "fomenta-api (elos_instituicoes)"}
+            if chave := os.environ.get("OPENALEX_API_KEY"):
+                headers["Authorization"] = f"Bearer {chave}"  # no cabeçalho, para não aparecer em URL nem em erro
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=120) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
+            if e.code == 429 and int(e.headers.get("Retry-After") or 0) > 600:
+                horas = int(e.headers["Retry-After"]) / 3600
+                sys.exit(f"Cota diária do OpenAlex esgotada; volta em {horas:.1f} h (meia-noite UTC). O que já foi "
+                         "baixado está no cache; rode `coletar` de novo. Com OPENALEX_API_KEY (grátis) a cota é maior.")
             if e.code not in (429, 500, 502, 503, 504):
                 raise
         except (urllib.error.URLError, TimeoutError):
@@ -251,14 +261,19 @@ def novas_linhas(insts: dict[str, dict[str, Any]], existentes: set[str], fora_id
     return novas, cnpj_existentes, temas, topicos
 
 
-def exportar() -> None:
+def exportar(sem_optout: bool = False) -> None:
     import duckdb
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    if not OPTOUT.exists():
-        sys.exit(f"Falta {OPTOUT}: rode a etapa `optout` antes. Sem ela, quem pediu remoção do Elos voltaria.")
-    out = json.loads(OPTOUT.read_text(encoding="utf-8"))
+    if OPTOUT.exists():
+        out = json.loads(OPTOUT.read_text(encoding="utf-8"))
+    elif sem_optout:
+        print("AVISO: sem a lista de remoção; quem pediu para sair do Elos pode voltar por esta carga.")
+        out = {"openalex_ids": [], "orcids": []}
+    else:
+        sys.exit(f"Falta {OPTOUT}: rode a etapa `optout` antes (ou passe --sem-optout, ciente de que quem "
+                 "pediu remoção do Elos pode voltar).")
     s = SNAPSHOT.as_posix()
     res = pq.read_table(SNAPSHOT / "elos_researcher.parquet")
     rows = res.to_pylist()
@@ -301,6 +316,7 @@ def exportar() -> None:
                   "ultima_afiliacao": True},
         "novas_pessoas": len(novas), "cnpj_preenchido_em_existentes": preenchidas,
         "ja_estavam_na_base": len(cnpj_existentes), "pedidos_de_remocao_respeitados": len(out["openalex_ids"]),
+        "lista_de_remocao": OPTOUT.exists(),
     }
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
     por_inst = Counter(n["instituicao_sigla"] or n["instituicao_nome"] for n in novas.values())
@@ -314,14 +330,15 @@ def main() -> None:
     c = sub.add_parser("coletar")
     c.add_argument("--so", nargs="*", help="só estas instituições do OpenAlex (ids I...)")
     sub.add_parser("optout")
-    sub.add_parser("exportar")
+    e = sub.add_parser("exportar")
+    e.add_argument("--sem-optout", action="store_true", help="exporta sem a lista de pedidos de remoção")
     x = p.parse_args()
     if x.cmd == "coletar":
         coletar(x.so)
     elif x.cmd == "optout":
         optout()
     else:
-        exportar()
+        exportar(x.sem_optout)
 
 
 if __name__ == "__main__":
