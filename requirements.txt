@@ -1,0 +1,5 @@
+# Runtime da função na Vercel (só o que a API usa).
+fastapi==0.163.1
+# 1.46.0 quebra o fastapi 0.163.1 (get_logger com outra assinatura)
+opentelemetry-api==1.45.3
+duckdb==2.0.0
