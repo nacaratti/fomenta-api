@@ -7,6 +7,7 @@ todas as rotas passam por aqui.
 """
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -68,6 +69,20 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "P
 
 investimentos = APIRouter(prefix="/v1/investimentos", tags=["Investimentos"])
 instituicoes = APIRouter(prefix="/v1/instituicoes", tags=["Instituições"])
+
+
+_PESSOA = re.compile(r"^/v1/elos/pesquisadores/([^/]+)(/.*)?$")
+
+
+@app.middleware("http")
+async def homonimos(request: Request, call_next):
+    """Ids que o build juntou (a mesma pessoa com mais de um id no OpenAlex) vão para o id que ficou."""
+    m = _PESSOA.match(request.url.path)
+    novo = queries.researcher_alias(m[1]) if m else None
+    if novo:
+        url = f"/v1/elos/pesquisadores/{novo}{m[2] or ''}" + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(url, 301, headers={"Cache-Control": "public, s-maxage=86400"})
+    return await call_next(request)
 
 
 @app.get("/", include_in_schema=False)
