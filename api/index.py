@@ -87,6 +87,7 @@ User-agent: *
 Disallow: /v1/editais
 Disallow: /v1/elos/pesquisadores/*/editais
 Disallow: /v1/elos/laboratorios/*/editais
+Disallow: /v1/elos/instituicoes/*/editais
 Disallow: /v1/sessao
 Disallow: /v1/avisos
 Disallow: /v1/newsletter/edicoes/
@@ -110,6 +111,7 @@ User-agent: Applebot-Extended
 Disallow: /v1/editais
 Disallow: /v1/elos/pesquisadores/*/editais
 Disallow: /v1/elos/laboratorios/*/editais
+Disallow: /v1/elos/instituicoes/*/editais
 Disallow: /v1/sessao
 Disallow: /v1/newsletter/edicoes/
 """

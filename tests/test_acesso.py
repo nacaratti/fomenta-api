@@ -147,7 +147,8 @@ def test_mcp_erros(client):
 
 # --------------------------------------------------------------------------- editais fechados
 EDITAIS_ROTAS = ["/v1/editais", "/v1/editais/1", "/v1/editais/1/texto", "/v1/editais/1/pesquisadores",
-                 "/v1/editais/1/laboratorios", "/v1/elos/pesquisadores/A1/editais", "/v1/elos/laboratorios/5/editais"]
+                 "/v1/editais/1/laboratorios", "/v1/elos/pesquisadores/A1/editais", "/v1/elos/laboratorios/5/editais",
+                 "/v1/elos/instituicoes/63025530000104/editais"]
 SITE = {"Origin": "http://localhost:5173"}
 
 

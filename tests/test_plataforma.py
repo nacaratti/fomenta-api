@@ -317,6 +317,11 @@ def test_perfil_para_editais(client):
     e = client.get("/v1/elos/pesquisadores/A1/editais").json()["items"]
     assert e[0]["id"] == 1 and e[0]["posicao_no_edital"] == 1 and e[0]["agencia"]["slug"] == "fapemig"
     assert client.get("/v1/elos/laboratorios/5/editais").json()["items"][0]["id"] == 1
+    i = client.get("/v1/elos/instituicoes/63025530000104/editais").json()
+    assert i["instituicao"] == "63025530000104" and i["items"][0]["id"] == 1
+    assert i["items"][0]["laboratorios_com_perfil"] == 1 and i["items"][0]["pesquisadores_com_perfil"] == 1
+    assert i["items"][0]["laboratorios"][0]["id"] == 5 and i["items"][0]["pesquisadores"][0]["id"] == "A1"
+    assert client.get("/v1/elos/instituicoes/00000000000000/editais").json()["items"] == []
 
 
 def test_colaborador_estavel(client):

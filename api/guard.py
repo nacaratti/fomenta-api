@@ -30,7 +30,7 @@ NO_STORE = "private, no-store"
 SIZE_PARAMS = ("per_page", "limite", "coautores")
 PLANOS_URL = "/v1/planos"
 #: rotas com dados de editais, fechadas para a API pública
-PROTECTED = re.compile(r"^/v1/(editais(/.*)?|elos/(pesquisadores|laboratorios)/[^/]+/editais|newsletter/edicoes/[^/]+)/?$")
+PROTECTED = re.compile(r"^/v1/(editais(/.*)?|elos/(pesquisadores|laboratorios|instituicoes)/[^/]+/editais|newsletter/edicoes/[^/]+)/?$")
 SESSION_HEADER = "x-fomenta-sessao"
 NO_INDEX = "noindex, nofollow, noarchive"
 

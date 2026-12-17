@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from api.guard import guard
-from api.plataforma import EDITAL_COLS, MAX, _all, _edital, _one
+from api.plataforma import EDITAL_COLS, MAX, _all, _edital, _one, cnpj_or_ror
 
 editais = APIRouter(prefix="/v1/editais", tags=["Perfil para editais (inferência)"])
 pessoas = APIRouter(prefix="/v1/elos", tags=["Perfil para editais (inferência)"])
@@ -107,6 +107,38 @@ def lab_calls(lab_id: int, request: Request, response: Response, abertos: bool =
     """Só editais temáticos em que o laboratório ficou entre os 20 primeiros."""
     guard(request, response)
     return {"laboratorio": lab_id, "nota": NOTE, "items": _reverse("edital_laboratorio", "lab_id", lab_id, abertos, limite)}
+
+
+@pessoas.get("/instituicoes/{cnpj}/editais", summary="Editais com perfil para a instituição (inferência)")
+def institution_calls(cnpj: str, request: Request, response: Response, abertos: bool = ABERTOS,
+                      limite: int = Query(20, ge=1, le=MAX)) -> dict:
+    """Junta os editais temáticos em que algum laboratório da instituição (mesmo CNPJ) ficou entre os 20
+    primeiros ou alguma pessoa com o CNPJ ficou entre as 30 primeiras. Em ordem de quantos laboratórios e
+    pessoas têm perfil; `laboratorios` e `pesquisadores` trazem até 5 de cada, os mais bem colocados."""
+    guard(request, response)
+    d = cnpj_or_ror(cnpj)
+    where, params = [], [d, d]
+    if abertos:
+        where.append("e.submission_deadline >= ?")
+        params.append(datetime.now(UTC).replace(tzinfo=None))
+    rows = _all(
+        "WITH lab AS (SELECT x.call_id, count(*) AS n, max(x.nota) AS nota, "
+        "  list({'id': l.id, 'nome': l.name, 'sigla': l.initials, 'posicao': x.posicao} ORDER BY x.posicao, l.id) AS itens "
+        "  FROM edital_laboratorio x JOIN pnipe_laboratory l ON l.id = x.lab_id WHERE l.institution_cnpj = ? GROUP BY x.call_id), "
+        "pes AS (SELECT p.call_id, count(*) AS n, max(p.nota) AS nota, "
+        "  list({'id': r.id, 'nome': r.nome, 'posicao': p.posicao} ORDER BY p.posicao, r.id) AS itens "
+        "  FROM edital_pesquisador p JOIN elos_researcher r ON r.id = p.researcher_id WHERE r.inst_cnpj = ? GROUP BY p.call_id), "
+        "x AS (SELECT coalesce(lab.call_id, pes.call_id) AS call_id, coalesce(lab.n, 0) AS n_lab, coalesce(pes.n, 0) AS n_pes, "
+        "  greatest(coalesce(lab.nota, 0), coalesce(pes.nota, 0)) AS nota, lab.itens AS labs, pes.itens AS pessoas "
+        "  FROM lab FULL OUTER JOIN pes ON pes.call_id = lab.call_id) "
+        f"SELECT {EDITAL_COLS}, x.n_lab, x.n_pes, x.nota, x.labs[1:5], x.pessoas[1:5] FROM x "
+        "JOIN edital e ON e.id = x.call_id JOIN agencia a ON a.id = e.agency_id "
+        f"{'WHERE ' + ' AND '.join(where) if where else ''} "
+        "ORDER BY x.n_lab + x.n_pes DESC, x.nota DESC, e.id LIMIT ?", [*params, limite])
+    n = N_EDITAL
+    return {"instituicao": d, "nota": NOTE, "items": [
+        {**_edital(r[:n]), "laboratorios_com_perfil": r[n], "pesquisadores_com_perfil": r[n + 1],
+         "nota": round(r[n + 2], 4), "laboratorios": r[n + 3] or [], "pesquisadores": r[n + 4] or []} for r in rows]}
 
 
 ROUTERS = (editais, pessoas)
