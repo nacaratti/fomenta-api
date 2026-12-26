@@ -96,7 +96,8 @@ jobs:
       - name: Publicar a branch deploy
         run: |
           rm -rf /tmp/deploy && mkdir -p /tmp/deploy/build
-          cp -r api requirements.txt vercel.json /tmp/deploy/
+          # Dockerfile e .dockerignore: o Cloud Run (Google) monta a imagem a partir desta branch.
+          cp -r api requirements.txt vercel.json Dockerfile .dockerignore /tmp/deploy/
           cp -r build/fomenta.duckdb build/tabelas build/manifest.json build/static /tmp/deploy/build/
           echo '__pycache__/' > /tmp/deploy/.gitignore
           cd /tmp/deploy
