@@ -70,6 +70,14 @@ Parquet); os investimentos ficam no banco, que responde mais rápido às consult
 
 A busca `q` não diferencia acento nem caixa, e cada palavra precisa aparecer.
 
+**Homônimos.** O OpenAlex às vezes divide uma pessoa em mais de um autor ("Davi Pontes Nacaratti" e "Davi
+Nacaratti"). O build (`pipeline/homonimos.py`) junta esses ids quando os nomes são compatíveis e há evidência
+de que é a mesma pessoa (mesmo ORCID, ou coautores e laboratório/instituição em comum), e nunca junta quem tem
+ORCIDs diferentes, publicou junto ou tem um nome abreviado que caberia em mais de uma pessoa. Fica o id do papel
+mais forte (responsável > equipe > coautor); os outros vão para `openalex_ids`, e
+`/v1/elos/pesquisadores/{id antigo}...` redireciona (301) para o id que ficou. O total juntado está em
+`/v1/meta` → `plataforma.elos_homonimos`.
+
 **Privacidade.** Ficam fora da API e dos arquivos: o contato pessoal dos laboratórios (nome,
 telefone e e-mail do responsável), qualquer pesquisador com pedido de remoção (aprovado ou
 pendente) no Elos, vínculos pesquisador–laboratório com confiança abaixo de 0,8 e os relatórios

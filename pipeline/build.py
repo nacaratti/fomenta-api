@@ -28,6 +28,7 @@ from typing import Any
 import duckdb
 import pyarrow as pa
 
+from pipeline import homonimos
 from pipeline.common import AWARD_FIELDS, SourceData
 from pipeline.matching import REF_DIR, InstitutionMatcher
 from pipeline.sources import capes, cnpq, finep
@@ -131,7 +132,8 @@ def load_snapshot(con: duckdb.DuckDBPyConnection, snapshot: Path, tabelas: Path 
     """Tabelas da plataforma (editais, congressos, PNIPE, sinergia, Elos) a partir do retrato
     exportado do Supabase (`tools/export_supabase_snapshot.py`, Release `snapshot-plataforma`).
     Com `tabelas`, as de `PARQUET_PREFIXES` e `PARQUET_TABLES` são gravadas lá em Parquet em vez de
-    no banco."""
+    no banco. Os ids de pesquisador que o OpenAlex dividiu em mais de um são juntados aqui
+    (`pipeline/homonimos.py`), em todas as tabelas que os guardam."""
     meta_path = snapshot / "snapshot.json"
     if not meta_path.exists():
         raise SystemExit(f"Retrato da plataforma não encontrado em {snapshot} (snapshot.json)")
@@ -151,10 +153,13 @@ def load_snapshot(con: duckdb.DuckDBPyConnection, snapshot: Path, tabelas: Path 
         tabelas.mkdir(parents=True, exist_ok=True)
         for old in tabelas.glob("*.parquet"):
             old.unlink()
+    alias, nomes = homonimos.find_aliases(con, snapshot) if "elos_researcher" in meta["tables"] else ({}, {})
+    homonimos.register(con, alias, nomes)
     for name in meta["tables"]:
         path = (snapshot / f"{name}.parquet").as_posix()
         extra = f", lower(strip_accents({busca[name]})) AS busca" if name in busca else ""
-        select = f"SELECT *{extra} FROM read_parquet('{path}')"
+        src = (homonimos.remap_sql(con, name, path) if alias else None) or f"SELECT * FROM read_parquet('{path}')"
+        select = f"SELECT *{extra} FROM ({src})"
         if tabelas and name in PARQUET_TABLES:
             con.execute(f"COPY ({select} ORDER BY {PARQUET_TABLES[name]}) TO "
                         f"'{(tabelas / f'{name}.parquet').as_posix()}' (FORMAT parquet, COMPRESSION zstd, "
@@ -164,6 +169,16 @@ def load_snapshot(con: duckdb.DuckDBPyConnection, snapshot: Path, tabelas: Path 
                         "(FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 9)")
         else:
             con.execute(f"CREATE TABLE {name} AS {select}")
+    if "elos_researcher" in meta["tables"]:
+        # id antigo -> id que ficou, para a API redirecionar quem guardou o antigo
+        select = "SELECT old AS alias, new AS id FROM _alias ORDER BY old"
+        if tabelas:
+            con.execute(f"COPY ({select}) TO '{(tabelas / 'elos_researcher_alias.parquet').as_posix()}' "
+                        "(FORMAT parquet, COMPRESSION zstd)")
+        else:
+            con.execute(f"CREATE TABLE elos_researcher_alias AS {select}")
+        meta = {**meta, "elos_homonimos": homonimos.resumo(alias)}
+    con.execute("DROP TABLE IF EXISTS _alias; DROP TABLE IF EXISTS _alias_nome")
     log.info("plataforma: %d tabelas do retrato de %s", len(meta["tables"]), meta["exported_at"])
     return meta
 

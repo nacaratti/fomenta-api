@@ -145,3 +145,17 @@ def institution_investments(cnpj: str) -> dict[str, Any] | None:
 def meta() -> dict[str, Any]:
     p = DB_PATH.parent / "manifest.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+@lru_cache(maxsize=1)
+def _researcher_aliases(_con: duckdb.DuckDBPyConnection) -> dict[str, str]:
+    """Ids de pesquisador juntados no build (`pipeline/homonimos.py`): id antigo -> id que ficou. Uma vez
+    por conexão (a tabela é pequena)."""
+    try:
+        return dict(cursor().execute("SELECT alias, id FROM elos_researcher_alias").fetchall())
+    except duckdb.CatalogException:  # build anterior, sem a tabela
+        return {}
+
+
+def researcher_alias(researcher_id: str) -> str | None:
+    return _researcher_aliases(_connection()).get(researcher_id)
