@@ -4,13 +4,18 @@ Na Vercel, `x-real-ip` vem da própria Vercel e é confiável. No Cloud Run, nã
 mandar `x-real-ip` ou `x-forwarded-for` preenchidos para fugir do limite por IP (`api/guard.py`).
 O Google acrescenta o IP real de quem conectou no fim do `x-forwarded-for`; este envoltório apaga o
 `x-real-ip` recebido e o refaz com essa entrada, contada da direita (`FOMENTA_XFF_HOPS`, padrão 1:
-a última). O resto da API não muda.
+a última). Também comprime as respostas (gzip), que na Vercel a CDN comprimia: um grafo da Sinergia
+cai de ~450 KB para ~80 KB. O resto da API não muda.
 """
 from __future__ import annotations
 
 import os
 
-from api.index import app as _app
+from starlette.middleware.gzip import GZipMiddleware
+
+from api.index import app as _index
+
+_app = GZipMiddleware(_index, minimum_size=1024)
 
 HOPS = max(1, int(os.environ.get("FOMENTA_XFF_HOPS", "1")))
 
