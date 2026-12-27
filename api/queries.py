@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -41,9 +42,15 @@ def _search_path() -> str | None:
     return "SET search_path = 'memory.main,fomenta.main'" if "fomenta" in names and "memory" in names else None
 
 
+_abrindo = threading.Lock()
+
+
 def cursor() -> duckdb.DuckDBPyConnection:
-    cur = _connection().cursor()
-    sp = _search_path()
+    # As rotas rodam em threads, e o DuckDB recusa duas chamadas ao mesmo tempo na conexão principal: sem a trava,
+    # pedidos que chegavam juntos (como os da busca do site) respondiam 500. Só abrir o cursor espera a vez.
+    with _abrindo:
+        cur = _connection().cursor()
+        sp = _search_path()
     if sp:
         cur.execute(sp)  # vale por conexão: cada cursor precisa do seu
     return cur
@@ -158,4 +165,6 @@ def _researcher_aliases(_con: duckdb.DuckDBPyConnection) -> dict[str, str]:
 
 
 def researcher_alias(researcher_id: str) -> str | None:
-    return _researcher_aliases(_connection()).get(researcher_id)
+    with _abrindo:
+        con = _connection()
+    return _researcher_aliases(con).get(researcher_id)

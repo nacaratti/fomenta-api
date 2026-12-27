@@ -27,6 +27,7 @@ from api.auxilios import ROUTERS as AUXILIOS  # noqa: E402
 from api.perfis import ROUTERS as PERFIS  # noqa: E402
 from api.indicadores import ROUTERS as INDICADORES  # noqa: E402
 from api.plataforma import ROUTERS  # noqa: E402
+from api.forcas import rotas as forcas_router  # noqa: E402
 from api.mcp import router as mcp_router  # noqa: E402
 from api.avisos import router as avisos_router  # noqa: E402
 from api.newsletter import router as newsletter_router  # noqa: E402
@@ -227,6 +228,7 @@ app.include_router(instituicoes)
 for _r in ROUTERS:
     app.include_router(_r)
 app.include_router(elos_router)
+app.include_router(forcas_router)
 for _r in (*OBRAS, *AUXILIOS, *PERFIS, *INDICADORES):
     app.include_router(_r)
 app.include_router(mcp_router)

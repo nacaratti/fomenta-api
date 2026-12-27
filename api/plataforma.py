@@ -459,12 +459,12 @@ def graph(
         raise HTTPException(404, "Grafo não encontrado.")
     edges = ((_json(r[5]) or {}).get(base) or {}).get(relation := relacao) or []
     communities = (_json(r[6]) or {}).get(base) or {}
-    nodes = _all("SELECT lab_id, name, initials, inst_cnpj, inst_label, uf, equip_count FROM synergy_lab "
-                 "WHERE list_contains(?, lab_id)", [r[4]])
+    nodes = _all("SELECT l.lab_id, l.name, l.initials, l.inst_cnpj, l.inst_label, l.uf, l.equip_count, i.military_branch "
+                 "FROM synergy_lab l LEFT JOIN pnipe_institution i ON i.cnpj = l.inst_cnpj WHERE list_contains(?, l.lab_id)", [r[4]])
     return {"chave": r[0], "tipo": r[1], "rotulo": r[2], "laboratorios_na_area": r[3], "base": base,
             "relacao": relation,
             "nos": [{"id": n[0], "nome": n[1], "sigla": n[2], "instituicao_cnpj": n[3], "instituicao": n[4],
-                     "uf": n[5], "equipamentos": n[6], "comunidade": communities.get(str(n[0]))} for n in nodes],
+                     "uf": n[5], "equipamentos": n[6], "forca": n[7], "comunidade": communities.get(str(n[0]))} for n in nodes],
             "arestas": [{"a": e[0], "b": e[1], "em_comum": e[2], "score": e[3]} for e in edges]}
 
 
@@ -472,8 +472,9 @@ def graph(
 def synergy_lab(lab_id: int, request: Request, response: Response) -> dict:
     """Técnicas e equipamentos canônicos do laboratório (os tokens usados no cálculo) e os grafos em que aparece."""
     guard(request, response)
-    r = _one("SELECT lab_id, name, initials, inst_label, uf, equip_count, tt, et, em, areas, ga FROM synergy_lab "
-             "WHERE lab_id = ?", [lab_id])
+    r = _one("SELECT l.lab_id, l.name, l.initials, l.inst_label, l.uf, l.equip_count, l.tt, l.et, l.em, l.areas, l.ga, "
+             "i.military_branch FROM synergy_lab l LEFT JOIN pnipe_institution i ON i.cnpj = l.inst_cnpj "
+             "WHERE l.lab_id = ?", [lab_id])
     if not r:
         raise HTTPException(404, "Laboratório fora da sinergia.")
 
@@ -486,7 +487,7 @@ def synergy_lab(lab_id: int, request: Request, response: Response) -> dict:
     keys = [x[0] for x in _all("SELECT key FROM synergy_graph WHERE list_contains(node_ids, ?) ORDER BY member_count DESC",
                                [lab_id])]
     return {"id": r[0], "nome": r[1], "sigla": r[2], "instituicao": r[3], "uf": r[4], "equipamentos": r[5],
-            "tecnicas": labels("technique", r[6]), "tipos_de_equipamento": labels("equipment", r[7]),
+            "forca": r[11], "tecnicas": labels("technique", r[6]), "tipos_de_equipamento": labels("equipment", r[7]),
             "oferece_a_terceiros": labels("equipment", r[8]), "areas": r[9], "grandes_areas": r[10], "grafos": keys}
 
 
