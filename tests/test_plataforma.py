@@ -370,3 +370,14 @@ def test_afinidade_sob_demanda(client):
     assert [x["id"] for x in a["items"]] == ["A3"]  # A1 é coautora de A2
     assert a["items"][0]["afinidade"] == 1.0 and a["items"][0]["temas_em_comum"] == ["Mass Spectrometry"]
     assert client.get("/v1/elos/pesquisadores/X/afinidades").status_code == 404
+
+
+def test_rede_so_devolve_quem_esta_na_base(client):
+    url = "/v1/elos/pesquisadores/A2/rede"
+    antes = client.post(url, json={}).json()
+    assert antes["coautores"] == [] and "A2" not in [x["id"] for x in antes["parecidos"]]
+    d = client.post(url, json={"coautores": ["A2", "A1", "A999"]}).json()
+    assert [x["id"] for x in d["coautores"]] == ["A1"]  # nem a própria pessoa, nem quem não está na base
+    assert "A1" not in [x["id"] for x in d["parecidos"]]
+    assert client.post("/v1/elos/pesquisadores/X/rede", json={}).status_code == 404
+    assert client.post(url, json={"coautores": ["A1' OR 1=1"]}).status_code == 422

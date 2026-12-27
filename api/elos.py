@@ -6,9 +6,10 @@ com o responsável dele (papel `coautor`).
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
 
 from api.guard import guard
 from api.plataforma import MAX, PAGE, PER_PAGE, Q, _all, _digits, _one, _page, _search
@@ -151,22 +152,61 @@ def researcher_coauthors(researcher_id: str, request: Request, response: Respons
             **_coauthors(researcher_id, per_page, (page - 1) * per_page)}
 
 
-def _affinity_on_demand(rid: str, limit: int = 20) -> list[tuple]:
+class Coautores(BaseModel):
+    """Quem assinou publicações com a pessoa, por id de autor do OpenAlex."""
+    coautores: list[Annotated[str, Field(pattern=r"^A\d{1,15}$")]] = Field(default=[], max_length=3000)
+
+
+@elos.post("/pesquisadores/{researcher_id}/rede", summary="Quais coautores estão na base e quem tem temas parecidos")
+def researcher_network(researcher_id: str, body: Coautores, request: Request, response: Response) -> dict:
+    """Para montar a rede de quem não tem coautorias carregadas: recebe os coautores achados no OpenAlex e
+    devolve só os que estão na base (quem pediu remoção não volta por aqui), com até 40 pessoas de temas
+    parecidos fora dessa lista. Quem ficou de fora da base não é detalhado."""
+    guard(request, response)
+    if not _one("SELECT 1 FROM elos_researcher WHERE id = ?", [researcher_id]):
+        raise HTTPException(404, "Pesquisador não encontrado.")
+    rows = _all(f"SELECT {R_COLS}, openalex_ids FROM elos_researcher "
+                "WHERE id <> ? AND list_has_any(openalex_ids, ?::VARCHAR[])",
+                [researcher_id, body.coautores]) if body.coautores else []
+    parecidos = _affinity_on_demand(researcher_id, 40, [x[0] for x in rows])
+    outros = dict(_all("SELECT id, openalex_ids FROM elos_researcher WHERE list_contains(?, id)",
+                       [[x[0] for x in parecidos]])) if parecidos else {}
+    temas = _temas_em_comum(researcher_id, [x[0] for x in parecidos])
+    return {"pesquisador": researcher_id, "nota": ELOS_NOTE,
+            "coautores": [{**_res(x[:N_R]), "openalex_ids": x[N_R]} for x in rows],
+            "parecidos": [{**_res(x[:N_R]), "openalex_ids": outros.get(x[0]) or [x[0]], "afinidade": x[N_R],
+                           "temas_em_comum": temas.get(x[0], [])} for x in parecidos]}
+
+
+def _temas_em_comum(rid: str, outros: list[str]) -> dict[str, list[str]]:
+    """Até 3 temas que cada pessoa divide com esta, na ordem de importância para esta."""
+    mine = [x[0] for x in _all("SELECT topic_id FROM elos_researcher_topic WHERE researcher_id = ? ORDER BY n DESC", [rid])]
+    if not mine or not outros:
+        return {}
+    names = dict(_all("SELECT id, nome FROM elos_topic WHERE list_contains(?, id)", [mine]))
+    theirs: dict[str, set[str]] = {}
+    for oid, tid in _all("SELECT researcher_id, topic_id FROM elos_researcher_topic WHERE list_contains(?, researcher_id)", [outros]):
+        theirs.setdefault(oid, set()).add(tid)
+    return {o: [names.get(t, t) for t in mine if t in ts][:3] for o, ts in theirs.items()}
+
+
+def _affinity_on_demand(rid: str, limit: int = 20, fora: list[str] | None = None) -> list[tuple]:
     """Cosseno entre os vetores de temas (peso = publicações no tema), só com quem compartilha algum tema e
-    nunca publicou com a pessoa. Nada é guardado: calcular para todos ocuparia ~4 milhões de pares."""
+    nunca publicou com a pessoa (nem está em `fora`, ids da base). Nada é guardado: calcular para todos ocuparia ~4 milhões de pares."""
     return _all(
         "WITH me AS (SELECT topic_id, n FROM elos_researcher_topic WHERE researcher_id = ?), "
         "co AS (SELECT CASE WHEN a = ? THEN b ELSE a END AS other FROM elos_edge "
         "       WHERE tipo = 'coautoria' AND (a = ? OR b = ?)), "
         "cand AS (SELECT rt.researcher_id AS other, sum(rt.n * me.n) AS dot, count(*) AS comuns "
         "         FROM elos_researcher_topic rt JOIN me USING (topic_id) "
-        "         WHERE rt.researcher_id <> ? AND rt.researcher_id NOT IN (SELECT other FROM co) GROUP BY 1), "
+        "         WHERE rt.researcher_id <> ? AND rt.researcher_id NOT IN (SELECT other FROM co) "
+        "         AND NOT list_contains(?::VARCHAR[], rt.researcher_id) GROUP BY 1), "
         "norm AS (SELECT researcher_id AS other, sqrt(sum(n * n)) AS nn FROM elos_researcher_topic "
         "         WHERE researcher_id IN (SELECT other FROM cand) GROUP BY 1) "
         f"SELECT {_rcols('o')}, round(c.dot / (n.nn * (SELECT sqrt(sum(n * n)) FROM me)), 4) AS peso "
         "FROM cand c JOIN norm n USING (other) JOIN elos_researcher o ON o.id = c.other "
         "ORDER BY peso DESC, c.comuns DESC, o.ultimo_ano DESC NULLS LAST, o.publicacoes DESC NULLS LAST, o.id "
-        "LIMIT ?", [rid] * 5 + [limit])
+        "LIMIT ?", [rid] * 5 + [fora or [], limit])
 
 
 @elos.get("/pesquisadores/{researcher_id}/afinidades",
@@ -185,21 +225,14 @@ def researcher_affinity(researcher_id: str, request: Request, response: Response
             raise HTTPException(404, "Pesquisador não encontrado.")
         rows = _affinity_on_demand(researcher_id)
         calculo = "sob_demanda"
-    mine = [x[0] for x in _all("SELECT topic_id FROM elos_researcher_topic WHERE researcher_id = ? ORDER BY n DESC",
-                               [researcher_id])]
-    names = dict(_all("SELECT id, nome FROM elos_topic WHERE list_contains(?, id)", [mine])) if mine else {}
-    theirs: dict[str, set[str]] = {}
-    if rows:
-        for oid, tid in _all("SELECT researcher_id, topic_id FROM elos_researcher_topic "
-                             "WHERE list_contains(?, researcher_id)", [[x[0] for x in rows]]):
-            theirs.setdefault(oid, set()).add(tid)
+    temas = _temas_em_comum(researcher_id, [x[0] for x in rows])
     nota = ("Afinidade: cosseno entre os temas das publicações recentes, entre responsáveis que nunca publicaram juntos."
             if calculo == "pre_calculada" else
             "Afinidade estimada na hora: cosseno entre os temas das publicações recentes, com quem nunca publicou junto. "
             "Com poucos temas, muitas pessoas empatam; no empate, vêm primeiro mais temas em comum e atividade recente.")
     return {"pesquisador": researcher_id, "calculo": calculo, "nota": nota,
             "items": [{**_res(x[:N_R]), "afinidade": x[N_R],
-                       "temas_em_comum": [names.get(t, t) for t in mine if t in theirs.get(x[0], set())][:3]}
+                       "temas_em_comum": temas.get(x[0], [])}
                       for x in rows]}
 
 
