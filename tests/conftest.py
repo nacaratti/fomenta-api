@@ -18,4 +18,5 @@ def _ambiente(monkeypatch):
     from api.contador import counter
     counter.reset()
     monkeypatch.setenv("FOMENTA_API_KEYS", keys_env())
+    monkeypatch.setenv("FOMENTA_CHAVES_URL", "")  # sem ler a lista de verdade
     yield

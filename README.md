@@ -104,7 +104,7 @@ Variáveis de ambiente na Vercel:
 
 | Variável | Para quê |
 |---|---|
-| `FOMENTA_API_KEYS` | JSON com o SHA-256 de cada chave (`python tools/api_keys.py criar ...`) |
+| `FOMENTA_API_KEYS` | opcional: chaves fixas, em JSON com o SHA-256 de cada uma (`tools/api_keys.py`). As do dia a dia são criadas no dashboard e lidas de `chaves.json`, na branch `chaves` (`api/chaves.py`) |
 | `FOMENTA_SITE_ORIGINS` | origens do site, separadas por vírgula (ex.: `https://fomentabr.org`) |
 | `FOMENTA_SITE_SECRET` | segredo para assinar a sessão do site (obrigatório em produção) |
 | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | contadores compartilhados entre instâncias e inscrições dos avisos (Upstash Redis pela Vercel Marketplace); sem eles, conta em memória e os avisos ficam desligados |

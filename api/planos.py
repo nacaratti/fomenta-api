@@ -1,7 +1,7 @@
 """Planos de acesso da API: limites por plano, chaves e as rotas /v1/planos e /v1/conta.
 
-As chaves ficam fora do código: a variável de ambiente `FOMENTA_API_KEYS` guarda um JSON com o
-SHA-256 de cada chave e os dados dela (`tools/api_keys.py criar` gera a chave e a entrada).
+As chaves criadas no dashboard vêm da lista em `api/chaves.py`. Também vale a variável de
+ambiente `FOMENTA_API_KEYS`, um JSON com o SHA-256 de cada chave e os dados dela (`tools/api_keys.py criar` gera a chave e a entrada).
 
     FOMENTA_API_KEYS='{"<sha256>": {"plano": "pro", "nome": "Universidade X", "expira": "2027-12-31"}}'
 
@@ -16,6 +16,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from functools import lru_cache
 from typing import Any
+
+from api.chaves import lista
 
 
 @dataclass(frozen=True)
@@ -80,8 +82,9 @@ def _keys(raw: str) -> dict[str, dict[str, Any]]:
 
 def lookup(key: str) -> dict[str, Any] | None:
     """Os dados da chave (plano, nome, expira) ou None se ela não existe."""
-    info = _keys(os.environ.get("FOMENTA_API_KEYS", "")).get(key_hash(key))
-    if not info or info.get("plano") not in PLANOS:
+    h = key_hash(key)
+    info = _keys(os.environ.get("FOMENTA_API_KEYS", "")).get(h) or lista.pega(h)
+    if not isinstance(info, dict) or info.get("plano") not in PLANOS:
         return None
     return info
 

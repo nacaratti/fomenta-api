@@ -1,6 +1,6 @@
 """Acesso comum a todas as rotas: identifica o cliente (chave ou IP), aplica o plano e o cache.
 
-A API pede chave: só entra quem recebeu uma (`tools/api_keys.py`) ou o site oficial, reconhecido pela origem
+A API pede chave: só entra quem recebeu uma (`api/chaves.py`) ou o site oficial, reconhecido pela origem
 que o navegador manda (`Origin` ou `Referer`). Um programa pode falsificar a origem; para esses valem os
 limites do site por IP. `/v1/planos` fica aberta, para quem quer saber como pedir uma chave.
 
@@ -28,6 +28,7 @@ from fastapi import HTTPException, Request, Response
 
 from api.contador import counter
 from api import sessao
+from api.chaves import ListaIndisponivel
 from api.planos import KEY_PREFIX, PLANO_SITE_EDITAIS, PLANOS, Plano, expired, key_hash, lookup
 
 CACHE = "private, max-age=3600"  # o dado só muda a cada deploy; nunca na CDN, que não confere a chave
@@ -77,15 +78,27 @@ def from_site(request: Request) -> bool:
     return origin.rstrip("/") in sessao.allowed_origins()
 
 
+def aberta_no_navegador(request: Request) -> bool:
+    """Alguém abriu o endereço no navegador, em vez de um programa que espera JSON."""
+    return request.method == "GET" and "text/html" in (request.headers.get("accept") or "").lower()
+
+
 def identify(request: Request) -> Cliente:
     key = api_key(request)
     if key is None:
         if request.url.path.rstrip("/") not in ABERTAS and not from_site(request):
+            if aberta_no_navegador(request):  # leva à página que explica como pedir a chave
+                raise HTTPException(302, "Veja como pedir uma chave.",
+                                    headers={"Location": CONTATO, "Cache-Control": NO_STORE, "Vary": "Accept"})
             raise HTTPException(401, f"A API do Fomenta BR pede uma chave. Peça a sua em {CONTATO} e envie no cabeçalho "
                                      "`Authorization: Bearer <chave>`.",
                                 headers={"Cache-Control": NO_STORE, "WWW-Authenticate": "Bearer"})
         return Cliente(f"ip:{client_ip(request)}", PLANOS["anonimo"])
-    info = lookup(key) if key.startswith(KEY_PREFIX) else None
+    try:
+        info = lookup(key) if key.startswith(KEY_PREFIX) else None
+    except ListaIndisponivel as e:
+        raise HTTPException(503, "Não foi possível conferir a chave agora. Tente de novo em instantes.",
+                            headers={"Cache-Control": NO_STORE, "Retry-After": "15"}) from e
     if info is None:
         raise HTTPException(401, f"Chave de API inválida. Confira a chave ou veja como pedir uma em {PLANOS_URL}.",
                             headers={"Cache-Control": NO_STORE, "WWW-Authenticate": "Bearer"})
