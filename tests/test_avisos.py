@@ -34,7 +34,7 @@ def test_chave_publica(client, monkeypatch):
 
 
 def test_inscricao_so_pelo_site_e_servicos_conhecidos(client):
-    assert inscrever(client, {}, headers={}).status_code == 403
+    assert inscrever(client, {}, headers={"Origin": ""}).status_code == 403
     assert inscrever(client, {}, headers={"Origin": "https://outro.com"}).status_code == 403
     assert inscrever(client, {}, endpoint="https://evil.example.com/x").status_code == 422
     assert inscrever(client, {}, endpoint="http://fcm.googleapis.com/x").status_code == 422

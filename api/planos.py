@@ -5,7 +5,7 @@ SHA-256 de cada chave e os dados dela (`tools/api_keys.py criar` gera a chave e 
 
     FOMENTA_API_KEYS='{"<sha256>": {"plano": "pro", "nome": "Universidade X", "expira": "2027-12-31"}}'
 
-Sem chave, a pessoa usa o plano `anonimo`, contado por IP.
+Sem chave, só o site oficial (plano `anonimo`, contado por IP); ver `api/guard.py`.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ class Plano:
 
 PLANOS: dict[str, Plano] = {
     "anonimo": Plano(
-        "anonimo", "Aberto", "Para explorar e para o site. Sem cadastro, contado por IP.",
+        "anonimo", "Site", "Consultas feitas pelo site oficial do Fomenta BR, contadas por IP.",
         por_minuto=60, por_dia=2_000, max_por_pagina=50, max_registros=1_000, preco_mensal=0,
         recursos=("Todos os dados abertos (editais só no site)", "Até 50 itens por página", "Até 1.000 registros por consulta"),
         precisa_chave=False),

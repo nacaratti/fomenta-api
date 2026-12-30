@@ -246,8 +246,8 @@ def _handle(request: Request, msg: Any) -> dict[str, Any] | None:
 @router.post("/mcp", summary="Servidor MCP para assistentes de IA", include_in_schema=True)
 async def mcp(request: Request) -> Response:
     """JSON-RPC 2.0 do Model Context Protocol (initialize, tools/list, tools/call, ping). Uma mensagem
-    ou uma lista por POST; a resposta vem em JSON. Chave opcional em `Authorization: Bearer`."""
-    identify(request)  # chave inválida responde 401 logo, como pede o protocolo
+    ou uma lista por POST; a resposta vem em JSON. Pede chave em `Authorization: Bearer`."""
+    identify(request)  # sem chave ou com chave inválida, responde 401 logo, como pede o protocolo
     try:
         body = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError):

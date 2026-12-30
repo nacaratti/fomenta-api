@@ -16,7 +16,7 @@ def _write(d, name, rows):
 
 
 def make_client(tmp_path_factory):
-    """TestClient sobre o retrato mínimo, sem chave (plano Aberto)."""
+    """TestClient sobre o retrato mínimo, como o site oficial (sem chave)."""
     snap = tmp_path_factory.mktemp("snap")
     lab_areas = json.dumps([{"id": 1, "name": "Espectrometria de Massas"}], ensure_ascii=False)
     tables = {
@@ -184,7 +184,7 @@ def make_client(tmp_path_factory):
     queries.DB_PATH = db
     queries._connection.cache_clear()
     queries._search_path.cache_clear()
-    return TestClient(index.app)
+    return TestClient(index.app, headers={"Origin": "https://www.fomentabr.org"})
 
 
 @pytest.fixture(scope="module")

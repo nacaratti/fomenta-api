@@ -89,14 +89,14 @@ Somente GET, CORS aberto, `Cache-Control` de 1 dia na CDN (o dado só muda a cad
 
 ## Acesso, planos e proteção contra raspagem
 
-Planos em `api/planos.py` (rota `/v1/planos`): **Aberto** (sem chave, por IP: 60/min, 2.000/dia, até 50 itens
-por página e 1.000 registros por consulta), **Pesquisa**, **Profissional** e **Institucional**. A chave vai em
+Planos em `api/planos.py` (rota `/v1/planos`): **Pesquisa**, **Profissional** e **Institucional**. A chave vai em
 `Authorization: Bearer fmt_...` ou `X-API-Key`; respostas trazem `X-Plano` e `X-RateLimit-*`.
 
 - **Editais ficam fora da API pública.** As rotas `/v1/editais...` e `/v1/elos/*/{id}/editais` respondem 403, a
   não ser para o site oficial (token de `POST /v1/sessao`, preso ao IP, 30 min, só para as origens de
   `FOMENTA_SITE_ORIGINS`) ou para chaves criadas com `--editais`. Sem cache público e com `noindex`.
-- Respostas que só uma chave pode pedir saem com `no-store` (a CDN não as entrega a anônimos).
+- **A API pede chave.** Sem ela, só o site oficial entra (pela origem, 60/min e 2.000/dia por IP). Nada vai para o
+  cache público da CDN. Robôs de coleta da lista em `api/robos.py` recebem 403 antes de qualquer consulta.
 - `/robots.txt` proíbe robôs (inclusive de IA) nas rotas de editais.
 - **MCP** para assistentes de IA em `POST /mcp` (sem as ferramentas de editais para o público).
 

@@ -137,7 +137,7 @@ def test_api_redireciona_id_antigo(base):
     queries.DB_PATH = db
     queries._connection.cache_clear()
     queries._search_path.cache_clear()
-    c = TestClient(index.app)
+    c = TestClient(index.app, headers={"Origin": "https://www.fomentabr.org"})
     r = c.get("/v1/elos/pesquisadores/A3/coautores", params={"page": 2}, follow_redirects=False)
     assert r.status_code == 301 and r.headers["location"] == "/v1/elos/pesquisadores/A2/coautores?page=2"
     assert c.get("/v1/elos/pesquisadores/A3").json()["id"] == "A2"

@@ -16,7 +16,7 @@ def test_so_compara_militares(monkeypatch):
     labs = {1: _lab(1, "marinha", [1, 2, 3, 4]), 2: _lab(2, "exercito", [1, 2, 3, 4]),
             3: _lab(3, "aeronautica", [1, 9, 10]), 4: _lab(4, "marinha", [15])}
     monkeypatch.setattr(forcas, "_dados", (labs, pesos))
-    c = TestClient(index.app)
+    c = TestClient(index.app, headers={"Origin": "https://www.fomentabr.org"})
     url = "/v1/sinergia/laboratorios/1/forcas"
     d = c.get(url).json()
     assert [x["id"] for x in d["items"]] == [2, 3] and d["items"][0]["em_comum"] == 4  # o 4 não tem nada em comum

@@ -35,6 +35,7 @@ from api.planos import PLANOS, public as plano_publico  # noqa: E402
 from api import sessao  # noqa: E402
 from api.contador import counter  # noqa: E402
 from api.guard import NO_STORE, client_ip  # noqa: E402
+from api.robos import ROBOS, BarraRobos  # noqa: E402
 
 DESCRIPTION = """
 Dados abertos do **Fomenta** sobre fomento e infraestrutura de pesquisa no Brasil:
@@ -52,9 +53,9 @@ Editais, congressos, PNIPE, sinergia e Elos vêm de um retrato do banco do Fomen
 - `data_as_of` é a posição informada pela própria fonte; `imported_at`, quando o Fomenta importou.
 - Os dados completos (DuckDB e Parquet) ficam nas Releases do repositório, para análise offline.
 
-**Acesso e planos.** Sem chave, vale o plano Aberto (por IP): 60 consultas por minuto, 2.000 por dia, até 50
-itens por página e até 1.000 registros por consulta. Com uma chave (`Authorization: Bearer fmt_...` ou
-`X-API-Key: fmt_...`) os limites sobem conforme o plano; veja `/v1/planos`. Toda resposta traz `X-Plano` e
+**Acesso e planos.** A API pede uma chave, entregue pelo Fomenta BR: peça em https://www.fomentabr.org/api.
+Envie em `Authorization: Bearer fmt_...` ou `X-API-Key: fmt_...`. Os limites seguem o plano da chave; veja
+`/v1/planos`. Toda resposta traz `X-Plano` e
 `X-RateLimit-*`. Para assistentes de IA, há um servidor MCP em `POST /mcp`.
 
 **Editais** estão disponíveis só no site do Fomenta BR por enquanto (ou com chave institucional com essa
@@ -67,6 +68,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "P
                    expose_headers=["X-Plano", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset",
                                    "X-RateLimit-Limit-Day", "X-RateLimit-Remaining-Day", "Retry-After",
                                    "X-Fomenta-Motivo"])
+app.add_middleware(BarraRobos)  # o último a entrar é o primeiro a rodar
 
 investimentos = APIRouter(prefix="/v1/investimentos", tags=["Investimentos"])
 instituicoes = APIRouter(prefix="/v1/instituicoes", tags=["Instituições"])
@@ -97,7 +99,7 @@ def meta(request: Request, response: Response) -> dict:
     return queries.meta()
 
 
-ROBOTS = """# Fomenta API. Os dados abertos podem ser consultados com os limites de /v1/planos.
+ROBOTS = """# Fomenta API. O acesso pede chave: https://www.fomentabr.org/api
 # Editais não podem ser coletados por robôs, inclusive de IA.
 User-agent: *
 Disallow: /v1/editais
@@ -111,7 +113,6 @@ Disallow: /mcp
 Allow: /v1/docs
 Allow: /
 
-User-agent: GPTBot
 User-agent: ChatGPT-User
 User-agent: OAI-SearchBot
 User-agent: ClaudeBot
@@ -119,10 +120,6 @@ User-agent: Claude-Web
 User-agent: anthropic-ai
 User-agent: Google-Extended
 User-agent: PerplexityBot
-User-agent: CCBot
-User-agent: Bytespider
-User-agent: Amazonbot
-User-agent: meta-externalagent
 User-agent: Applebot-Extended
 Disallow: /v1/editais
 Disallow: /v1/elos/pesquisadores/*/editais
@@ -130,7 +127,8 @@ Disallow: /v1/elos/laboratorios/*/editais
 Disallow: /v1/elos/instituicoes/*/editais
 Disallow: /v1/sessao
 Disallow: /v1/newsletter/edicoes/
-"""
+
+""" + "".join(f"User-agent: {r}\n" for r in ROBOS) + "Disallow: /\n"
 
 
 @app.get("/robots.txt", include_in_schema=False)
@@ -156,10 +154,10 @@ def site_session(request: Request, response: Response) -> dict:
 
 @app.get("/v1/planos", tags=["Acesso e planos"], summary="Planos de acesso e seus limites")
 def planos(request: Request, response: Response) -> dict:
-    """Os planos da API, do Aberto (sem chave) ao Institucional, com limites por minuto, por dia, por página e
+    """Os planos da API, do Pesquisa ao Institucional, com limites por minuto, por dia, por página e
     de profundidade de paginação. `preco_mensal` nulo quer dizer sob consulta."""
     _guard(request, response)
-    return {"items": [plano_publico(p) for p in PLANOS.values()],
+    return {"items": [plano_publico(p) for p in PLANOS.values() if p.precisa_chave],
             "como_usar_a_chave": "Envie no cabeçalho `Authorization: Bearer <chave>` ou `X-API-Key: <chave>`. "
                                  "Não coloque a chave na URL.",
             "mcp": "/mcp"}

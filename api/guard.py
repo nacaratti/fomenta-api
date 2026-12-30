@@ -1,12 +1,16 @@
 """Acesso comum a todas as rotas: identifica o cliente (chave ou IP), aplica o plano e o cache.
 
+A API pede chave: só entra quem recebeu uma (`tools/api_keys.py`) ou o site oficial, reconhecido pela origem
+que o navegador manda (`Origin` ou `Referer`). Um programa pode falsificar a origem; para esses valem os
+limites do site por IP. `/v1/planos` fica aberta, para quem quer saber como pedir uma chave.
+
 Proteção contra raspagem, em camadas:
 - limite por minuto e por dia, por chave ou por IP, em contadores compartilhados (`api/contador.py`);
-- sem chave, no máximo 50 itens por página e 1.000 registros alcançáveis paginando: dá para
+- pelo site, no máximo 50 itens por página e 1.000 registros alcançáveis paginando: dá para
   consultar tudo com filtros, mas não para baixar a base inteira página a página (quem quer a base
   completa tem os arquivos das Releases);
-- só respostas que qualquer anônimo poderia pedir ficam no cache público da CDN; as que exigem
-  chave saem com `no-store`, para a CDN não entregá-las a quem não tem chave.
+- nada vai para o cache público da CDN, que entregaria a resposta a quem não tem chave; só o navegador
+  de quem pediu guarda, por uma hora.
 A regra de limite por IP no Firewall da Vercel (ver README) barra as rajadas antes da função.
 
 Editais (por enquanto fora da API pública): só com uma chave que tenha a permissão `editais`, ou pelo
@@ -18,17 +22,22 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from urllib.parse import urlsplit
+
 from fastapi import HTTPException, Request, Response
 
 from api.contador import counter
 from api import sessao
 from api.planos import KEY_PREFIX, PLANO_SITE_EDITAIS, PLANOS, Plano, expired, key_hash, lookup
 
-CACHE = "public, s-maxage=86400, stale-while-revalidate=604800"  # o dado só muda a cada deploy
+CACHE = "private, max-age=3600"  # o dado só muda a cada deploy; nunca na CDN, que não confere a chave
 NO_STORE = "private, no-store"
 #: parâmetros que pedem "quantos itens" fora de `per_page`
 SIZE_PARAMS = ("per_page", "limite", "coautores")
 PLANOS_URL = "/v1/planos"
+CONTATO = "https://www.fomentabr.org/api"
+#: rotas que respondem sem chave
+ABERTAS = {PLANOS_URL}
 #: rotas com dados de editais, fechadas para a API pública
 PROTECTED = re.compile(r"^/v1/(editais(/.*)?|elos/(pesquisadores|laboratorios|instituicoes)/[^/]+/editais|newsletter/edicoes/[^/]+)/?$")
 SESSION_HEADER = "x-fomenta-sessao"
@@ -59,9 +68,22 @@ def api_key(request: Request) -> str | None:
     return key or None
 
 
+def from_site(request: Request) -> bool:
+    """O pedido vem do site oficial? `Origin` nas chamadas do site; `Referer` quando o navegador não manda `Origin`."""
+    origin = request.headers.get("origin")
+    if not origin:
+        u = urlsplit(request.headers.get("referer") or "")
+        origin = f"{u.scheme}://{u.netloc}"
+    return origin.rstrip("/") in sessao.allowed_origins()
+
+
 def identify(request: Request) -> Cliente:
     key = api_key(request)
     if key is None:
+        if request.url.path.rstrip("/") not in ABERTAS and not from_site(request):
+            raise HTTPException(401, f"A API do Fomenta BR pede uma chave. Peça a sua em {CONTATO} e envie no cabeçalho "
+                                     "`Authorization: Bearer <chave>`.",
+                                headers={"Cache-Control": NO_STORE, "WWW-Authenticate": "Bearer"})
         return Cliente(f"ip:{client_ip(request)}", PLANOS["anonimo"])
     info = lookup(key) if key.startswith(KEY_PREFIX) else None
     if info is None:
@@ -159,10 +181,10 @@ def guard(request: Request, response: Response) -> Cliente:
     sizes = {k: _int(qp.get(k), 0) for k in SIZE_PARAMS[1:] if qp.get(k) is not None}
     check_scope(cliente.plano, page=page, per_page=per_page, sizes=sizes)
     response.headers.update(count(cliente))
-    # A CDN guarda a resposta pelo endereço, sem olhar a chave: só o que um anônimo pode pedir vai para o cache.
+    # O navegador guarda pelo endereço, sem olhar a chave: só o que o site também pode pedir fica guardado.
     # Editais nunca: a resposta em cache passaria por cima da checagem de sessão.
-    public = not protected and _fits_anonymous(page, per_page, sizes)
-    response.headers["Cache-Control"] = CACHE if public else NO_STORE
+    guardavel = not protected and _fits_anonymous(page, per_page, sizes)
+    response.headers["Cache-Control"] = CACHE if guardavel else NO_STORE
     if protected:
         response.headers["X-Robots-Tag"] = NO_INDEX
     request.state.cliente = cliente

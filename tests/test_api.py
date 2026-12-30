@@ -37,14 +37,14 @@ def client(tmp_path_factory):
     queries.DB_PATH = db
     queries._connection.cache_clear()
     queries._search_path.cache_clear()
-    return TestClient(index.app)
+    return TestClient(index.app, headers={"Origin": "https://www.fomentabr.org"})
 
 
 def test_funders(client):
     r = client.get("/v1/investimentos/financiadores")
     assert r.status_code == 200
     assert r.json()["items"][0]["kpis"]["projects"] == 2
-    assert "s-maxage" in r.headers["cache-control"]
+    assert r.headers["cache-control"] == "private, max-age=3600"
 
 
 def test_funder_404(client):

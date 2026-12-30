@@ -22,6 +22,8 @@ import time
 TTL = 30 * 60
 DEFAULT_ORIGINS = ("http://localhost:5173", "http://localhost:5174", "http://localhost:4173",
                    "http://127.0.0.1:5173", "http://127.0.0.1:5174", "http://127.0.0.1:4173")
+#: o site oficial entra sempre, mesmo num servidor sem `FOMENTA_SITE_ORIGINS` atualizado (a reserva)
+OFICIAIS = ("https://www.fomentabr.org", "https://fomentabr.org")
 _FALLBACK_SECRET = secrets.token_bytes(32)
 
 
@@ -33,7 +35,7 @@ def _secret() -> bytes:
 def allowed_origins() -> set[str]:
     raw = os.environ.get("FOMENTA_SITE_ORIGINS")
     items = raw.split(",") if raw else DEFAULT_ORIGINS
-    return {o.strip().rstrip("/") for o in items if o.strip()}
+    return {o.strip().rstrip("/") for o in (*items, *OFICIAIS) if o.strip()}
 
 
 def _b64(b: bytes) -> str:

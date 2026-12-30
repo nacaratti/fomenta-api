@@ -10,7 +10,7 @@ from tests.test_plataforma import make_client
 
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
-    return make_client(tmp_path_factory)  # sem chave: plano Aberto
+    return make_client(tmp_path_factory)  # pede como o site oficial, sem chave
 
 GRATUITA = "fmt_teste_gratuita_123456"
 VENCIDA = "fmt_teste_vencida_123456"
@@ -33,7 +33,7 @@ def test_planos(client):
     r = client.get("/v1/planos")
     assert r.status_code == 200
     ids = [p["id"] for p in r.json()["items"]]
-    assert ids == ["anonimo", "gratuito", "pro", "institucional"]
+    assert ids == ["gratuito", "pro", "institucional"]
     assert r.headers["x-plano"] == "anonimo"
 
 
@@ -42,7 +42,7 @@ def test_anonimo_pagina_limitada(client):
     assert client.get("/v1/laboratorios", params={"per_page": 50, "page": 21}).status_code == 403
     r = client.get("/v1/laboratorios", params={"per_page": 50, "page": 20})
     assert r.status_code == 200
-    assert r.headers["cache-control"].startswith("public")
+    assert r.headers["cache-control"] == "private, max-age=3600"
     assert "no-store" in client.get("/v1/laboratorios", params={"per_page": 51}).headers["cache-control"]
 
 
@@ -59,7 +59,7 @@ def test_chave_sobe_os_limites_e_nao_vai_para_o_cache(client):
     assert r.headers["x-plano"] == "gratuito"
     assert r.headers["cache-control"] == "private, no-store"
     r = client.get("/v1/laboratorios", params={"per_page": 10}, headers={"X-API-Key": GRATUITA})
-    assert r.status_code == 200 and r.headers["cache-control"].startswith("public")
+    assert r.status_code == 200 and r.headers["cache-control"] == "private, max-age=3600"
     # 10.000 registros no plano Pesquisa
     assert client.get("/v1/laboratorios", params={"per_page": 100, "page": 101}, headers=auth(GRATUITA)).status_code == 403
 
@@ -172,7 +172,7 @@ def test_editais_com_chave_permitida_sem_cache(client):
 
 
 def test_sessao_do_site(client):
-    assert client.post("/v1/sessao").status_code == 403  # sem Origin
+    assert client.post("/v1/sessao", headers={"Origin": ""}).status_code == 403  # sem Origin
     assert client.post("/v1/sessao", headers={"Origin": "https://outro-site.com"}).status_code == 403
     r = client.post("/v1/sessao", headers=SITE)
     assert r.status_code == 200 and "no-store" in r.headers["cache-control"]
@@ -218,3 +218,43 @@ def test_newsletter_lista_publica_e_conteudo_fechado(client):
     tok = client.post("/v1/sessao", headers=SITE).json()["token"]
     assert client.get("/v1/newsletter/edicoes/3", headers={"X-Fomenta-Sessao": tok}).status_code == 200
     assert client.get("/v1/newsletter/edicoes/99", headers={"X-Fomenta-Sessao": tok}).status_code == 404
+
+
+# --------------------------------------------------------------------------- chave obrigatória e robôs
+@pytest.fixture
+def fora(client):
+    """Quem chama direto, sem vir do site."""
+    from fastapi.testclient import TestClient
+    return TestClient(client.app)
+
+
+def test_sem_chave_so_o_site(fora):
+    r = fora.get("/v1/laboratorios")
+    assert r.status_code == 401 and "chave" in r.json()["detail"] and "no-store" in r.headers["cache-control"]
+    assert fora.get("/v1/laboratorios", headers={"Origin": "https://outro-site.com"}).status_code == 401
+    assert fora.get("/v1/laboratorios", headers={"Origin": "https://www.fomentabr.org.outro.com"}).status_code == 401
+    assert fora.get("/v1/laboratorios", headers=auth(GRATUITA)).status_code == 200
+    assert fora.get("/v1/planos").status_code == 200
+
+
+def test_site_entra_sem_chave_mesmo_com_origens_antigas(fora, monkeypatch):
+    monkeypatch.setenv("FOMENTA_SITE_ORIGINS", "https://antigo.exemplo")
+    assert fora.get("/v1/laboratorios", headers={"Origin": "https://www.fomentabr.org"}).status_code == 200
+    assert fora.get("/v1/laboratorios", headers={"Referer": "https://fomentabr.org/laboratorios"}).status_code == 200
+
+
+def test_mcp_pede_chave(fora):
+    assert rpc(fora, "tools/list").status_code == 401
+    assert rpc(fora, "tools/list", headers=auth(GRATUITA)).status_code == 200
+    r = rpc(fora, "tools/call", {"name": "investimentos", "arguments": {}}, headers=auth(GRATUITA))
+    assert r.status_code == 200
+
+
+def test_robos_barrados(fora):
+    from api.robos import ROBOS
+    for robo in ROBOS:
+        ua = {"User-Agent": f"Mozilla/5.0 (compatible; {robo.lower()}/1.0)", "Origin": "https://www.fomentabr.org"}
+        assert fora.get("/v1/laboratorios", headers=ua).status_code == 403
+        assert fora.get("/robots.txt", headers=ua).status_code == 200
+    for ok in ("Googlebot/2.1", "ChatGPT-User/1.0", "Claude-User/1.0", "python-requests/2.32"):
+        assert fora.get("/v1/laboratorios", headers={"User-Agent": ok, **auth(GRATUITA)}).status_code == 200
