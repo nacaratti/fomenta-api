@@ -179,8 +179,51 @@ def load_snapshot(con: duckdb.DuckDBPyConnection, snapshot: Path, tabelas: Path 
             con.execute(f"CREATE TABLE elos_researcher_alias AS {select}")
         meta = {**meta, "elos_homonimos": homonimos.resumo(alias)}
     con.execute("DROP TABLE IF EXISTS _alias; DROP TABLE IF EXISTS _alias_nome")
+    indicadores_extras(con, set(meta["tables"]), tabelas)
     log.info("plataforma: %d tabelas do retrato de %s", len(meta["tables"]), meta["exported_at"])
     return meta
+
+
+EXTRAS_TOP = 5
+
+
+def indicadores_extras(con: duckdb.DuckDBPyConnection, tables: set[str], tabelas: Path | None) -> None:
+    """ODS e financiadores mais frequentes nas publicações de cada laboratório e instituição, prontos no banco
+    (`ind_extra`). Na hora do pedido, a rota de indicadores varria as tabelas de publicações em Parquet: ~1 s de
+    CPU por chamada, que o painel de laboratório repete a cada abertura."""
+    need = {"ind_laboratorio", "ind_instituicao", "oa_work_author", "oa_work_sdg", "oa_work_funder", "oa_funder",
+            "elos_researcher_lab", "elos_researcher"}
+    if not need <= tables:
+        return
+
+    def ref(name: str) -> str:
+        f = tabelas / f"{name}.parquet" if tabelas else None
+        return f"read_parquet('{f.as_posix()}')" if f and f.exists() else name
+
+    # (tipo, chave, obra) distintos: as mesmas publicações que a rota usava, `rl.papel <> 'coautor'` no
+    # laboratório e `r.origem <> 'coautor'` na instituição
+    obras = (f"SELECT DISTINCT 'laboratorio' AS tipo, CAST(rl.lab_id AS VARCHAR) AS chave, a.work_id "
+             f"FROM {ref('oa_work_author')} a JOIN {ref('elos_researcher_lab')} rl ON rl.researcher_id = a.researcher_id "
+             f"WHERE rl.papel <> 'coautor' "
+             f"UNION ALL SELECT DISTINCT 'instituicao', r.inst_cnpj, a.work_id "
+             f"FROM {ref('oa_work_author')} a JOIN {ref('elos_researcher')} r ON r.id = a.researcher_id "
+             f"WHERE r.origem <> 'coautor' AND r.inst_cnpj IS NOT NULL")
+    con.execute(f"""
+        CREATE TABLE ind_extra AS
+        WITH obras AS ({obras}),
+        ods AS (
+            SELECT o.tipo, o.chave, 'ods' AS lista, CAST(s.ods_id AS VARCHAR) AS id, s.ods AS nome, count(*) AS n
+            FROM obras o JOIN {ref('oa_work_sdg')} s ON s.work_id = o.work_id GROUP BY ALL),
+        fin AS (
+            SELECT o.tipo, o.chave, 'financiadores' AS lista, CAST(f.id AS VARCHAR) AS id, f.nome, count(*) AS n
+            FROM obras o JOIN {ref('oa_work_funder')} x ON x.work_id = o.work_id
+            JOIN {ref('oa_funder')} f ON f.id = x.funder_id GROUP BY ALL)
+        SELECT tipo, chave, lista, id, nome, n, pos FROM (
+            SELECT *, row_number() OVER (PARTITION BY tipo, chave, lista ORDER BY n DESC, id) AS pos
+            FROM (SELECT * FROM ods UNION ALL SELECT * FROM fin))
+        WHERE pos <= {EXTRAS_TOP} ORDER BY tipo, chave, lista, pos""")
+    log.info("indicadores: %d linhas de ODS e financiadores pré-calculadas",
+             con.execute("SELECT count(*) FROM ind_extra").fetchone()[0])
 
 
 def validate(src: SourceData, released: float, approved: float) -> list[str]:

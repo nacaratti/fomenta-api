@@ -354,6 +354,10 @@ def test_indicadores_e_congressos(client):
     assert c["veiculo"]["openalex"] == "S1" and c["items"][0]["id"] == "A1" and c["items"][0]["publicacoes_no_congresso"] == 1
     e = client.get("/v1/elos/pesquisadores/A1/congressos").json()["items"]
     assert e[0]["id"] == 7 and e[0]["publicacoes_no_veiculo"] == 1
+    lab = client.get("/v1/elos/laboratorios/5/congressos").json()
+    assert lab["equipe"] >= 1 and [x["id"] for x in lab["items"]] == [7]
+    assert lab["items"][0]["anais"] == 1 and lab["items"][0]["titulo"] == "Simpósio Brasileiro de Óptica"
+    assert client.get("/v1/elos/laboratorios/99/congressos").json()["items"] == []
 
 
 def test_sinergia_por_citacao(client):

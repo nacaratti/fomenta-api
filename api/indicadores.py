@@ -5,13 +5,19 @@ Tudo sai das publicações desde 2019 dos responsáveis (OpenAlex), calculado po
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import math
+import re
+import unicodedata
+from datetime import UTC, date, datetime
+from functools import lru_cache
 from typing import Any
 
+import duckdb
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from api.guard import guard
-from api.plataforma import MAX, PAGE, PER_PAGE, _all, _one, _page, cnpj_or_ror
+from api.elos import PAPEL_ORDEM
+from api.plataforma import CONF_COLS, MAX, PAGE, PER_PAGE, _all, _conf, _one, _page, cnpj_or_ror
 
 infra = APIRouter(prefix="/v1", tags=["Indicadores e congressos (OpenAlex)"])
 pessoas = APIRouter(prefix="/v1/elos", tags=["Indicadores e congressos (OpenAlex)"])
@@ -27,7 +33,19 @@ def _ind(r: tuple) -> dict[str, Any]:
     return dict(zip(keys, r))
 
 
-def _extras(works_sql: str, params: list[Any]) -> dict[str, Any]:
+def _extras(tipo: str, chave: str, works_sql: str, params: list[Any]) -> dict[str, Any]:
+    """ODS e financiadores mais frequentes. O build deixa prontos em `ind_extra`; sem ela (banco antigo),
+    conta na hora, varrendo as publicações."""
+    try:
+        rows = _all("SELECT lista, id, nome, n FROM ind_extra WHERE tipo = ? AND chave = ? ORDER BY lista, pos",
+                    [tipo, chave])
+    except duckdb.CatalogException:
+        return _extras_na_hora(works_sql, params)
+    return {lista: [{"id": x[1], "nome": x[2], "publicacoes": x[3]} for x in rows if x[0] == lista]
+            for lista in ("ods", "financiadores")}
+
+
+def _extras_na_hora(works_sql: str, params: list[Any]) -> dict[str, Any]:
     ods = _all(f"SELECT ods_id, ods, count(*) n FROM oa_work_sdg WHERE work_id IN ({works_sql}) "
                "GROUP BY ALL ORDER BY n DESC LIMIT 5", params)
     fin = _all(f"SELECT f.id, f.nome, count(*) n FROM oa_work_funder x JOIN oa_funder f ON f.id = x.funder_id "
@@ -45,7 +63,7 @@ def lab_indicators(lab_id: int, request: Request, response: Response) -> dict:
         raise HTTPException(404, "Laboratório sem publicações do responsável no OpenAlex.")
     works = ("SELECT a.work_id FROM oa_work_author a JOIN elos_researcher_lab rl ON rl.researcher_id = a.researcher_id "
              "WHERE rl.lab_id = ? AND rl.papel <> 'coautor'")
-    return {"laboratorio": lab_id, **_ind(r), **_extras(works, [lab_id]), "nota": NOTE,
+    return {"laboratorio": lab_id, **_ind(r), **_extras("laboratorio", str(lab_id), works, [lab_id]), "nota": NOTE,
             "publicacoes_url": f"/v1/elos/laboratorios/{lab_id}/publicacoes"}
 
 
@@ -59,7 +77,7 @@ def institution_indicators(cnpj: str, request: Request, response: Response) -> d
         raise HTTPException(404, "Instituição sem publicações de pesquisadores da base.")
     works = ("SELECT a.work_id FROM oa_work_author a JOIN elos_researcher r ON r.id = a.researcher_id "
              "WHERE r.inst_cnpj = ? AND r.origem <> 'coautor'")
-    return {"cnpj": d, **_ind(r), **_extras(works, [d]), "nota": NOTE}
+    return {"cnpj": d, **_ind(r), **_extras("instituicao", d, works, [d]), "nota": NOTE}
 
 
 @infra.get("/indicadores/laboratorios", summary="Laboratórios ordenados por um indicador")
@@ -125,6 +143,97 @@ def researcher_congresses(researcher_id: str, request: Request, response: Respon
     return {"pesquisador": researcher_id, "items": [
         {"id": r[0], "titulo": r[1], "sigla": r[2], "inicio": r[3].isoformat() if r[3] else None, "local": r[4],
          "veiculo": r[5], "publicacoes_no_veiculo": r[6]} for r in rows]}
+
+
+# --------------------------------------------------------------------------- congressos da área de um laboratório
+CANDIDATOS = 300  # os congressos futuros mais próximos (uns quatro meses), entre os quais se escolhe
+PESSOAS_ANAIS, PESSOAS_TEMAS, TEMAS_POR_PESSOA, MAX_CONGRESSOS = 8, 4, 8, 12
+# radicais de palavras que dizem o formato do evento, não o assunto
+RADICAIS_VAZIOS = frozenset("""
+    intern confer worksh sympos annual applic advanc resear studie techno tecnol develo desenv system sistem engine
+    engenh scienc cienci proces genera global nation specia sessio transa future innova congre semina encont parame
+    analys design projec method using based editio world anais""".split())
+
+
+def _radicais(s: str) -> set[str]:
+    t = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c)).lower()
+    return {w[:6] for w in re.findall(r"[a-z]{5,}", t)} - RADICAIS_VAZIOS
+
+
+@lru_cache(maxsize=256)
+def _congressos_do_lab(lab_id: int, hoje: date) -> tuple[list[dict[str, Any]], int]:
+    """Os dados só mudam a cada build (que reinicia o processo) e a lista, a cada dia: guarda por (lab, dia)."""
+    equipe = [r[0] for r in _all(
+        "SELECT rl.researcher_id FROM elos_researcher_lab rl JOIN elos_researcher r ON r.id = rl.researcher_id "
+        f"WHERE rl.lab_id = ? AND rl.papel <> 'coautor' ORDER BY {PAPEL_ORDEM}, r.publicacoes DESC NULLS LAST, r.id",
+        [lab_id])]
+    if not equipe:
+        return [], 0
+    cands = _all(f"SELECT {CONF_COLS} FROM congresso WHERE start_date >= ? ORDER BY start_date, id LIMIT ?",
+                 [hoje, CANDIDATOS])
+    anais_ids = equipe[:PESSOAS_ANAIS]
+    ph = ",".join("?" * len(anais_ids))
+    # anais: quantas pessoas da equipe já publicaram nos anais de cada congresso
+    anais = dict(_all(
+        "SELECT v.congresso_id, count(DISTINCT a.researcher_id) FROM congresso_veiculo v "
+        "JOIN congresso c ON c.id = v.congresso_id JOIN oa_work w ON w.veiculo_id = v.veiculo_id "
+        f"JOIN oa_work_author a ON a.work_id = w.id WHERE a.researcher_id IN ({ph}) AND c.start_date >= ? GROUP BY 1",
+        [*anais_ids, hoje]))
+    temas_ids = equipe[:PESSOAS_TEMAS]
+    ph = ",".join("?" * len(temas_ids))
+    # os temas mais frequentes de cada pessoa (OpenAlex, em inglês), com os radicais de cada um
+    temas: dict[str, set[str]] = {}
+    for (nome,) in _all(
+            "SELECT nome FROM (SELECT t.nome, rt.researcher_id, row_number() OVER (PARTITION BY rt.researcher_id "
+            "ORDER BY rt.n DESC, t.id) AS k FROM elos_researcher_topic rt JOIN elos_topic t ON t.id = rt.topic_id "
+            f"WHERE rt.researcher_id IN ({ph})) WHERE k <= ? ORDER BY researcher_id, k", [*temas_ids, TEMAS_POR_PESSOA]):
+        temas.setdefault(nome, _radicais(nome))
+    da_equipe = set().union(*temas.values()) if temas else set()
+    # peso de cada radical: raro entre os congressos vale mais (idf)
+    docs = [_radicais(f"{c[1]} {' '.join(c[7] or [])}") for c in cands]
+    df: dict[str, int] = {}
+    for d in docs:
+        for r in d:
+            df[r] = df.get(r, 0) + 1
+    n = len(cands)
+
+    def idf(r: str) -> float:
+        return math.log(n / df.get(r, n))
+
+    out = []
+    for c, d in zip(cands, docs):
+        comuns = d & da_equipe
+        nota = sum(idf(r) for r in comuns)
+        k = anais.get(c[0], 0)
+        por_tema = len(comuns) >= 3 and nota >= 9
+        if not k and not por_tema:
+            continue
+        motivo = sorted(((sum(idf(r) for r in rs & d), nome) for nome, rs in temas.items()), key=lambda x: -x[0])
+        out.append({**_conf(c), "anais": k, "temas": [m for p, m in motivo if p > 0][:2] if por_tema else [],
+                    "nota": round(k * 100 + nota, 3)})
+    # a base traz trilhas do mesmo evento como entradas separadas ("ICNC: AI & Applications", "ICNC: Invited
+    # Talks"): mesmo nome antes dos dois-pontos e mesma data viram um só, o mais ligado à equipe
+    vistos, itens = set(), []
+    for x in sorted(out, key=lambda x: (-x["nota"], len(x["titulo"] or ""))):
+        chave = ((x["titulo"] or "").split(":")[0].strip().lower(), x["inicio"])
+        if chave not in vistos:
+            vistos.add(chave)
+            itens.append(x)
+    itens = sorted(itens[:MAX_CONGRESSOS], key=lambda x: x["inicio"] or "9")
+    return itens, len(equipe)
+
+
+@pessoas.get("/laboratorios/{lab_id}/congressos", summary="Próximos congressos da área de um laboratório")
+def lab_congresses(lab_id: int, request: Request, response: Response) -> dict:
+    """Até 12 congressos entre os 300 futuros mais próximos, ligados à equipe (responsável e equipe) de duas
+    formas: `anais`, quantas pessoas já publicaram nos anais do congresso (as 8 primeiras da equipe); `temas`,
+    quando os temas de pesquisa das 4 primeiras aparecem no título e nas categorias (3+ radicais em comum,
+    com peso maior para os raros entre os congressos). O tema é uma estimativa."""
+    guard(request, response)
+    itens, equipe = _congressos_do_lab(lab_id, datetime.now(UTC).date())
+    return {"laboratorio": lab_id, "equipe": equipe, "items": itens, "nota": (
+        "anais: pessoas da equipe que já publicaram nos anais (OpenAlex, desde 2019). temas: temas de pesquisa "
+        "da equipe que aparecem no título e nas categorias do congresso; é uma estimativa.")}
 
 
 # --------------------------------------------------------------------------- sinergia por citação
