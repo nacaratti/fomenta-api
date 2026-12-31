@@ -1,0 +1,12 @@
+**/__pycache__
+.git
+.venv
+.data
+build/cache
+build/snapshot
+build/parquet
+build/static
+data
+pipeline
+tests
+tools
